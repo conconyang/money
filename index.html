@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>口說記帳本</title>
+<meta name="claude:search" content="手機用的記帳本網頁。可以用說話輸入消費，自動判斷金額與分類（吃飯、娛樂、交通等），並分開統計信用卡未繳金額。簡潔的卡片式介面，類似一般記帳 app。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1c1e21;--sub:#6b7280;--ac:#2f7d6d;--bd:#e3e6ea;--red:#c2410c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15171a;--card:#202327;--tx:#eceef0;--sub:#9aa1ab;--ac:#4fb39f;--bd:#33373d;--red:#fb923c}}
+:root[data-theme="dark"]{--bg:#15171a;--card:#202327;--tx:#eceef0;--sub:#9aa1ab;--ac:#4fb39f;--bd:#33373d;--red:#fb923c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;font-size:16px;padding:12px;max-width:560px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:12px}
+h1{font-size:20px;margin:6px 0 12px}h2{font-size:15px;margin:0 0 8px;color:var(--sub)}
+.row{display:flex;gap:8px;margin-bottom:8px}
+input,select,button{font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);width:100%}
+button{background:var(--ac);color:#fff;border:0;font-weight:600}
+button.mic{font-size:22px;padding:28px}button.gray{background:var(--bd);color:var(--tx)}
+.big{font-size:26px;font-weight:700}
+.item{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--bd)}
+.item small{color:var(--sub);display:block}.cc{color:var(--red);font-size:12px}
+.x{width:auto;background:none;color:var(--sub);padding:4px 8px}
+.bar{height:8px;background:var(--ac);border-radius:4px;margin-top:3px}
+#msg{color:var(--sub);font-size:14px;margin:6px 0 0;min-height:18px}
+</style>
+</head>
+<body>
+<h1>口說記帳本</h1>
+
+<div class="card">
+  <button class="mic" id="mic">🎤 按一下，開始說話</button>
+  <p id="msg">例如：「午餐吃麵 120 信用卡」</p>
+  <div class="row" style="margin-top:8px">
+    <input id="amt" type="number" inputmode="decimal" placeholder="金額">
+    <select id="cat"></select>
+  </div>
+  <div class="row">
+    <input id="note" placeholder="備註">
+    <select id="pay"><option>現金</option><option>信用卡</option></select>
+  </div>
+  <button id="save">儲存這筆</button>
+</div>
+
+<div class="card">
+  <h2>本月總支出</h2><div class="big" id="total">0</div>
+  <div id="cats" style="margin-top:10px"></div>
+</div>
+
+<div class="card">
+  <h2>信用卡未繳</h2><div class="big" id="cc">0</div>
+  <button class="gray" id="paid" style="margin-top:8px">我已繳卡費（全部清除未繳）</button>
+</div>
+
+<div class="card"><h2>最近紀錄</h2><div id="list"></div></div>
+
+<script>
+var CATS={"吃飯":["吃","飯","麵","餐","早餐","午餐","晚餐","宵夜","飲料","咖啡","便當","茶"],
+"交通":["捷運","公車","油","加油","停車","高鐵","火車","計程車","uber","機票","過路費"],
+"娛樂":["電影","遊戲","唱歌","KTV","旅遊","門票","展","演唱會","訂閱"],
+"服裝":["衣","褲","鞋","外套","包包","帽"],
+"必需品":["衛生紙","洗","牙膏","日用","水電","房租","電費","水費","瓦斯","菜","超市","全聯"],
+"奢侈品":["名牌","精品","香水","手錶","珠寶"],
+"醫療":["看醫生","藥","診所","醫院","掛號"],
+"學習":["書","課","補習","學費"],
+"送禮社交":["禮","紅包","請客","聚餐"],
+"其他":[]};
+var data=[];
+try{data=JSON.parse(localStorage.getItem("acc")||"[]")}catch(e){}
+function store(){try{localStorage.setItem("acc",JSON.stringify(data))}catch(e){}}
+var $=function(i){return document.getElementById(i)};
+var cs=$("cat");Object.keys(CATS).forEach(function(k){var o=document.createElement("option");o.textContent=k;cs.appendChild(o)});
+
+function guess(t){
+  for(var k in CATS){for(var i=0;i<CATS[k].length;i++){if(t.toLowerCase().indexOf(CATS[k][i].toLowerCase())>-1)return k}}
+  return "其他";
+}
+function fill(t,keep){
+  var m=t.replace(/,/g,"").match(/\d+(\.\d+)?/);
+  if(m)$("amt").value=m[0];
+  $("cat").value=guess(t);
+  $("pay").value=/信用卡|刷卡/.test(t)?"信用卡":"現金";
+  if(!keep)$("note").value=t;
+}
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$("mic").onclick=function(){
+  if(!SR){$("msg").textContent="這個瀏覽器不支援語音。請點下方輸入框，改用手機鍵盤上的麥克風按鈕說話。";return}
+  try{
+    var r=new SR();r.lang="zh-TW";
+    r.onstart=function(){$("msg").textContent="聆聽中…請說話"};
+    r.onresult=function(e){var t=e.results[0][0].transcript;fill(t);if(parseFloat($("amt").value)){doSave();$("msg").textContent="已記：「"+t+"」 ✓ 記錯了就到下方紀錄按刪除"}else{$("msg").textContent="聽到「"+t+"」但沒聽到金額，請補上金額再儲存"}};
+    r.onerror=function(){$("msg").textContent="無法使用麥克風。請點輸入框，改用手機鍵盤上的麥克風按鈕說話。"};
+    r.start();
+  }catch(e){$("msg").textContent="語音無法啟動，請改用鍵盤的麥克風按鈕。"}
+};
+var tm;$("note").addEventListener("input",function(){clearTimeout(tm);tm=setTimeout(function(){var t=$("note").value;if(!$("amt").value&&/\d/.test(t))fill(t,true)},1200)});
+
+$("save").onclick=doSave;
+function doSave(){
+  var a=parseFloat($("amt").value);
+  if(!a){$("msg").textContent="請先輸入金額";return}
+  data.unshift({id:Date.now(),d:new Date().toISOString().slice(0,10),a:a,c:$("cat").value,n:$("note").value,p:$("pay").value,paid:false});
+  store();$("amt").value="";$("note").value="";$("msg").textContent="已儲存 ✓";render();
+}
+$("paid").onclick=function(){
+  if(!confirm("確定把所有信用卡未繳標示為已繳嗎？"))return;
+  data.forEach(function(x){if(x.p==="信用卡")x.paid=true});store();render();
+};
+function del(id){data=data.filter(function(x){return x.id!==id});store();render()}
+
+function render(){
+  var ym=new Date().toISOString().slice(0,7),tot=0,cc=0,by={};
+  data.forEach(function(x){
+    if(x.d.slice(0,7)===ym){tot+=x.a;by[x.c]=(by[x.c]||0)+x.a}
+    if(x.p==="信用卡"&&!x.paid)cc+=x.a;
+  });
+  $("total").textContent="$"+tot.toLocaleString();
+  $("cc").textContent="$"+cc.toLocaleString();
+  var h="";
+  Object.keys(by).sort(function(a,b){return by[b]-by[a]}).forEach(function(k){
+    h+='<div style="margin-top:6px"><div class="row" style="justify-content:space-between;margin:0"><span>'+k+'</span><span>$'+by[k].toLocaleString()+'</span></div><div class="bar" style="width:'+Math.round(by[k]/tot*100)+'%"></div></div>';
+  });
+  $("cats").innerHTML=h||'<span style="color:var(--sub)">本月還沒有紀錄</span>';
+  var l="";
+  data.slice(0,30).forEach(function(x){
+    l+='<div class="item"><div>'+x.c+' · $'+x.a+(x.p==="信用卡"?' <span class="cc">'+(x.paid?"卡·已繳":"卡·未繳")+'</span>':'')+'<small>'+x.d+' '+(x.n||"").replace(/</g,"&lt;")+'</small></div><button class="x" onclick="del('+x.id+')">刪除</button></div>';
+  });
+  $("list").innerHTML=l||'<span style="color:var(--sub)">還沒有紀錄</span>';
+}
+render();
+</script>
+</body>
+</html>
